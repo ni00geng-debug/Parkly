@@ -41,6 +41,12 @@ button {
   height: 100%;
   width: 100%;
   font-family: inherit;
+  background-color: #e7e2d5;
+  background-image:
+    linear-gradient(24deg, transparent 47%, #fffdf6 47% 50%, #cfc8ba 50.5%, #fffdf6 51% 54%, transparent 54%),
+    linear-gradient(116deg, transparent 45%, #fffdf6 45% 48%, #cfc8ba 48.5%, #fffdf6 49% 53%, transparent 53%),
+    repeating-linear-gradient(0deg, #e1dac9 0 34px, #d2c9b8 34px 35px, #e1dac9 35px 70px, #fffdf6 70px 77px),
+    repeating-linear-gradient(90deg, transparent 0 38px, rgb(255 255 255 / 70%) 38px 40px, transparent 40px 76px, #fffdf6 76px 83px);
 }
 
 .parking-map-icon {
@@ -127,4 +133,43 @@ button {
 .map-zoom-controls span {
   height: 1px;
   background: #eeede9;
+}
+
+.introduction-map {
+  background-color: #edf0e5;
+  background-image:
+    linear-gradient(32deg, transparent 48%, rgba(255,255,255,.9) 49%, rgba(255,255,255,.9) 52%, transparent 53%),
+    linear-gradient(118deg, transparent 48%, rgba(255,255,255,.82) 49%, rgba(255,255,255,.82) 53%, transparent 54%),
+    radial-gradient(circle at 20% 25%, #b9cba7 0 18px, transparent 19px),
+    radial-gradient(circle at 72% 68%, #cadbbd 0 24px, transparent 25px);
+  background-size: 180px 130px, 210px 150px, 100px 100px, 130px 130px;
+}
+
+.introduction-road {
+  position: absolute;
+  height: 14px;
+  border: 2px solid #fff;
+  background: #d9d5c8;
+  box-shadow: 0 1px 2px rgba(80,76,64,.08);
+}
+
+.introduction-road-a {
+  width: 130%;
+  left: -15%;
+  top: 46%;
+  transform: rotate(13deg);
+}
+
+.introduction-road-b {
+  width: 105%;
+  left: 18%;
+  top: 20%;
+  transform: rotate(-48deg);
+}
+
+.introduction-road-c {
+  width: 90%;
+  left: -20%;
+  bottom: 12%;
+  transform: rotate(63deg);
 }

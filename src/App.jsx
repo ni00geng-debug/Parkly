@@ -144,7 +144,20 @@ function FitParkingSpots({ spots, routeCoordinates }) {
   return null;
 }
 
+function FocusUserLocation({ location }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (location) {
+      map.setView([location.latitude, location.longitude], 15);
+    }
+  }, [location, map]);
+
+  return null;
+}
+
 function App() {
+  const [introOpen, setIntroOpen] = useState(true);
   const [query, setQuery] = useState("");
   const [destination, setDestination] = useState("");
   const [arrivalMode, setArrivalMode] = useState("now");
@@ -192,6 +205,11 @@ function App() {
   );
   const [commentDraft, setCommentDraft] = useState("");
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
+  const [userLocation, setUserLocation] = useState(null);
+  const [locationError, setLocationError] = useState("");
+  const locationRequestStarted = useRef(false);
+  const directionsRequestId = useRef(0);
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState("signin");
   const [authEmail, setAuthEmail] = useState("");
@@ -306,6 +324,47 @@ function App() {
     }, 0);
   }
 
+  function openExploration() {
+    setFavoritesOnly(false);
+    setView("map");
+    setFilterOpen(false);
+    setBookingsOpen(false);
+    setAccountMenuOpen(false);
+    window.setTimeout(() => {
+      document.getElementById("results")?.scrollIntoView({ behavior: "smooth" });
+    }, 0);
+  }
+
+  function locateUser() {
+    if (!navigator.geolocation) {
+      setLocationError("Η συσκευή σου δεν υποστηρίζει εντοπισμό τοποθεσίας.");
+      announce("Η συσκευή σου δεν υποστηρίζει εντοπισμό τοποθεσίας.");
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setLocationError("");
+        setUserLocation({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+        });
+        announce("Η πραγματική τοποθεσία σου εμφανίστηκε στον χάρτη.");
+      },
+      (error) => {
+        const messages = {
+          1: "Δεν δόθηκε άδεια πρόσβασης στην τοποθεσία.",
+          2: "Δεν ήταν δυνατός ο εντοπισμός της τοποθεσίας σου.",
+          3: "Έληξε ο χρόνος αναμονής για τον εντοπισμό τοποθεσίας.",
+        };
+        const message = messages[error.code] || "Δεν ήταν δυνατός ο εντοπισμός της τοποθεσίας.";
+        setLocationError(message);
+        announce(message);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+    );
+  }
+
   function search(event) {
     event.preventDefault();
     const nextDestination = query.trim();
@@ -387,11 +446,12 @@ function App() {
   }
 
   function showDirections(spot) {
+    setSelectedSpot(spot.id);
     setDirectionsSpot(spot);
     setDirectionsResult(null);
     setDirectionsError("");
-    setDirectionsLoading(false);
     setView("map");
+    calculateDirections(spot);
     window.setTimeout(() => {
       document.getElementById("directions-panel")?.scrollIntoView({
         behavior: "smooth",
@@ -400,14 +460,23 @@ function App() {
     }, 0);
   }
 
-  async function calculateDirections() {
+  function selectParking(spot) {
+    setSelectedSpot(spot.id);
     if (!directionsSpot) return;
+    setDirectionsSpot(spot);
+    setDirectionsResult(null);
+    calculateDirections(spot);
+  }
+
+  async function calculateDirections(spot = directionsSpot) {
+    if (!spot) return;
+    const requestId = ++directionsRequestId.current;
     setDirectionsLoading(true);
     setDirectionsError("");
     try {
-      const origin = await getCurrentPosition();
+      const origin = userLocation || await getCurrentPosition();
       const response = await fetch(
-        `https://router.project-osrm.org/route/v1/driving/${origin.longitude},${origin.latitude};${directionsSpot.longitude},${directionsSpot.latitude}?overview=full&geometries=geojson&steps=false`,
+        `https://router.project-osrm.org/route/v1/driving/${origin.longitude},${origin.latitude};${spot.longitude},${spot.latitude}?overview=full&geometries=geojson&steps=false`,
       );
       if (!response.ok) {
         throw new Error("Η υπηρεσία διαδρομών δεν είναι διαθέσιμη αυτή τη στιγμή.");
@@ -419,6 +488,7 @@ function App() {
         throw new Error("Δεν βρέθηκε διαδρομή για το συγκεκριμένο parking.");
       }
 
+      if (requestId !== directionsRequestId.current) return;
       setDirectionsResult({
         origin,
         coordinates: route.geometry.coordinates.map(([longitude, latitude]) => [
@@ -429,11 +499,12 @@ function App() {
         duration: route.duration,
       });
     } catch (error) {
+      if (requestId !== directionsRequestId.current) return;
       setDirectionsError(
         error instanceof Error ? error.message : "Δεν ήταν δυνατός ο υπολογισμός της διαδρομής.",
       );
     } finally {
-      setDirectionsLoading(false);
+      if (requestId === directionsRequestId.current) setDirectionsLoading(false);
     }
   }
 
@@ -645,6 +716,10 @@ function App() {
     announce("Αποσυνδέθηκες από τον λογαριασμό σου.");
   }
 
+  function startApp() {
+    setIntroOpen(false);
+  }
+
   function cancelReservation(reservationId) {
     setReservations((current) =>
       current.map((reservation) =>
@@ -681,10 +756,11 @@ function App() {
   }
 
   useEffect(() => {
-    if (!howItWorksOpen && !authOpen && !bookingSpot && !bookingsOpen && !accountMenuOpen) return undefined;
+    if (!howItWorksOpen && !contactOpen && !authOpen && !bookingSpot && !bookingsOpen && !accountMenuOpen) return undefined;
     function closeOnEscape(event) {
       if (event.key === "Escape") {
         setHowItWorksOpen(false);
+        setContactOpen(false);
         closeAuth();
         setBookingSpot(null);
         setBookingsOpen(false);
@@ -693,7 +769,7 @@ function App() {
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [accountMenuOpen, authOpen, bookingSpot, bookingsOpen, howItWorksOpen]);
+  }, [accountMenuOpen, authOpen, bookingSpot, bookingsOpen, contactOpen, howItWorksOpen]);
 
   useEffect(() => {
     if (!accountMenuOpen) return undefined;
@@ -754,6 +830,64 @@ function App() {
 
   return (
     <div className="min-h-screen bg-[#f7f7f5] text-[#20211f]">
+      {introOpen && (
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center overflow-y-auto bg-[#20211f]/75 px-5 py-8 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="parkly-introduction-title"
+        >
+          <div className="relative w-full max-w-[680px] overflow-hidden rounded-[28px] border border-white/20 bg-[#f7f7f5] shadow-[0_28px_80px_rgba(0,0,0,0.32)]">
+            <div className="relative h-[230px] overflow-hidden bg-[#dfe6d5] sm:h-[270px]">
+              <div className="absolute inset-0 introduction-map">
+                <div className="introduction-road introduction-road-a" />
+                <div className="introduction-road introduction-road-b" />
+                <div className="introduction-road introduction-road-c" />
+              </div>
+              <div className="absolute left-6 top-6 flex h-11 w-11 items-center justify-center rounded-2xl bg-[#20211f] text-[#e2bd78] shadow-lg sm:left-8 sm:top-8">
+                <Navigation size={22} />
+              </div>
+              <div className="absolute bottom-5 left-6 rounded-2xl border border-white/70 bg-white/90 px-4 py-3 shadow-lg backdrop-blur sm:bottom-7 sm:left-8">
+                <p className="text-[10px] font-semibold uppercase tracking-[1.4px] text-[#9a7a3b]">Parkly</p>
+                <p className="mt-1 text-[17px] font-semibold text-[#252620]">Βρες θέση. Εξοικονόμησε χρόνο.</p>
+              </div>
+              <div className="absolute right-[14%] top-[28%] flex h-11 w-11 items-center justify-center rounded-full border-4 border-white bg-[#20211f] text-sm font-bold text-white shadow-lg">P</div>
+              <div className="absolute right-[31%] bottom-[18%] flex h-9 w-9 items-center justify-center rounded-full border-4 border-white bg-[#bd9141] text-xs font-bold text-white shadow-lg">P</div>
+            </div>
+
+            <div className="px-6 pb-6 pt-7 sm:px-8 sm:pb-8">
+              <p className="mb-2 text-[10px] font-semibold uppercase tracking-[1.8px] text-[#a47b35]">Καλώς ήρθες στο Parkly</p>
+              <h2 id="parkly-introduction-title" className="text-[27px] font-semibold leading-tight tracking-[-1px] sm:text-[32px]">
+                Βρες τη θέση σου στην πόλη,<br />λίγο πιο εύκολα<span className="text-[#c59b4f]">.</span>
+              </h2>
+              <p className="mt-3 max-w-[560px] text-[13px] leading-6 text-[#777870]">
+                Ανακάλυψε διαθέσιμες θέσεις σε περιοχές της Αθήνας, δες την κατάσταση,
+                κράτησε τη θέση σου και αποθήκευσε τα αγαπημένα σου.
+              </p>
+              <div className="mt-5 grid gap-2 sm:grid-cols-3">
+                {[
+                  ["1", "Αναζήτησε", "Επίλεξε περιοχή και ώρα άφιξης."],
+                  ["2", "Σύγκρινε", "Δες τύπο, τιμή και διαθέσιμες θέσεις."],
+                  ["3", "Κράτησε", "Επιβεβαίωσε την κράτησή σου."],
+                ].map(([number, title, description]) => (
+                  <div key={number} className="rounded-xl border border-[#eceae4] bg-white px-4 py-3">
+                    <span className="text-[10px] font-bold text-[#bd9141]">{number}</span>
+                    <p className="mt-1 text-[12px] font-semibold">{title}</p>
+                    <p className="mt-1 text-[10px] leading-4 text-[#8c8d86]">{description}</p>
+                  </div>
+                ))}
+              </div>
+              <button
+                className="mt-6 flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#20211f] text-[13px] font-semibold text-white shadow-[0_8px_20px_rgba(32,33,31,0.16)] transition hover:bg-[#353630]"
+                onClick={startApp}
+                type="button"
+              >
+                Ξεκινήστε <ArrowRight size={16} className="text-[#e2bd78]" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <header className="relative z-20 border-b border-[#eaeae6] bg-white">
         <div className="mx-auto flex h-[72px] max-w-[1440px] items-center justify-between px-5 sm:px-8 lg:px-12">
           <a className="flex items-center gap-2.5" href="#" aria-label="Parkly αρχική">
@@ -766,7 +900,13 @@ function App() {
           </a>
 
           <div className="hidden items-center gap-4 text-[12px] font-medium text-[#686963] md:flex lg:gap-8 lg:text-[13px]">
-            <a className="text-[#252621]" href="#results">Εξερεύνηση</a>
+            <button
+              className="text-[#252621] transition-colors hover:text-[#bd9141]"
+              onClick={openExploration}
+              type="button"
+            >
+              Εξερεύνηση
+            </button>
             <button
               aria-pressed={favoritesOnly}
               className={`transition-colors hover:text-[#bd9141] ${favoritesOnly ? "text-[#a47b35]" : ""}`}
@@ -787,9 +927,13 @@ function App() {
             >
               Πώς λειτουργεί
             </button>
-            <a className="transition-colors hover:text-[#bd9141]" href="#contact">
+            <button
+              className="transition-colors hover:text-[#bd9141]"
+              onClick={() => setContactOpen(true)}
+              type="button"
+            >
               Επικοινωνήστε μαζί μας
-            </a>
+            </button>
           </div>
 
           <div className="flex items-center gap-3">
@@ -917,7 +1061,7 @@ function App() {
             Βρες τη θέση σου<span className="text-[#c59b4f]">.</span>
           </h1>
           <p className="mt-2 text-[13px] text-[#85867f] sm:text-[14px]">
-            Το parking στην πόλη, λίγο πιο απλό.
+            Βρες διαθέσιμες θέσεις στην πόλη, λίγο πιο απλά.
           </p>
         </div>
 
@@ -1156,9 +1300,11 @@ function App() {
                 aria-label="Κλείσιμο οδηγιών"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#777870] hover:bg-[#f4f3f0]"
                 onClick={() => {
+                  directionsRequestId.current += 1;
                   setDirectionsSpot(null);
                   setDirectionsResult(null);
                   setDirectionsError("");
+                  setDirectionsLoading(false);
                 }}
                 type="button"
               >
@@ -1218,7 +1364,7 @@ function App() {
           {view === "map" && (
             <div className="map-surface relative h-[420px] overflow-hidden rounded-2xl border border-[#e9e8e3] bg-[#e9ede5] sm:h-[490px]">
               <MapContainer
-                aria-label={`Διαδραστικός χάρτης της Αθήνας με ${spots.length} parking`}
+                aria-label={`Χάρτης πόλης με ${spots.length} διαθέσιμα πάρκινγκ`}
                 center={[37.978, 23.734]}
                 className="absolute inset-0 z-0"
                 maxZoom={18}
@@ -1229,10 +1375,20 @@ function App() {
                 zoomControl={false}
               >
                 <ImaginaryMapLayer />
+                <FocusUserLocation location={userLocation} />
                 <FitParkingSpots
                   routeCoordinates={directionsResult?.coordinates}
                   spots={spots}
                 />
+                {userLocation && (
+                  <CircleMarker
+                    center={[userLocation.latitude, userLocation.longitude]}
+                    pathOptions={{ color: "#fff", fillColor: "#34795a", fillOpacity: 1, weight: 3 }}
+                    radius={8}
+                  >
+                    <Tooltip direction="top">Η πραγματική τοποθεσία σου</Tooltip>
+                  </CircleMarker>
+                )}
                 {directionsResult && (
                   <>
                     <Polyline
@@ -1281,7 +1437,7 @@ function App() {
                       <Marker
                         key={spot.id}
                         alt={`${spot.area}: ${available} διαθέσιμες θέσεις`}
-                        eventHandlers={{ click: () => setSelectedSpot(spot.id) }}
+                        eventHandlers={{ click: () => selectParking(spot) }}
                         icon={icon}
                         position={[spot.latitude, spot.longitude]}
                         title={`${spot.area}: ${available} διαθέσιμες θέσεις`}
@@ -1298,18 +1454,18 @@ function App() {
 
               <button
                 aria-label="Εστίαση στην τοποθεσία μου"
-                className="absolute bottom-4 right-4 flex h-9 w-9 items-center justify-center rounded-xl border border-[#eae9e4] bg-white text-[#5b5c55] shadow-sm transition hover:text-[#bd9141]"
-                onClick={() => announce("Δεν απαιτείται τοποθεσία για την προεπισκόπηση του χάρτη.")}
+                className="absolute bottom-10 right-4 flex h-9 w-9 items-center justify-center rounded-xl border border-[#eae9e4] bg-white text-[#5b5c55] shadow-sm transition hover:text-[#bd9141]"
+                onClick={locateUser}
               >
                 <LocateFixed size={16} />
               </button>
               <div className="absolute left-4 top-4 flex items-center gap-2 rounded-lg border border-white/80 bg-white/90 px-3 py-2 text-[10px] font-medium text-[#66675f] shadow-sm backdrop-blur">
                 <Crosshair size={13} className="text-[#bd9141]" />
-                <span>{selectedArea === "Κοντινά" ? "Κοντινά" : selectedArea} · {spots.length} parking</span>
+                <span>{selectedArea === "Κοντινά" ? "Κοντινά" : selectedArea} · {spots.length} θέσεις</span>
               </div>
               <div className="absolute bottom-4 left-4 rounded-lg border border-white/80 bg-white/90 px-3 py-2 text-[10px] text-[#777870] shadow-sm backdrop-blur">
                 <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[#b79c67]" />
-                Θέσεις parking <span className="mx-1.5 text-[#c5c2ba]">·</span> Υποθετικός χάρτης Αθήνας
+                Διαθέσιμες θέσεις
               </div>
             </div>
           )}
@@ -1351,7 +1507,7 @@ function App() {
                 <article
                   key={spot.id}
                   className={`rounded-2xl border bg-white p-4 transition sm:p-[18px] ${isSelected ? "border-[#d8c49e] shadow-[0_5px_20px_rgba(80,63,29,0.07)]" : "border-[#eeede9] hover:border-[#ded8ca]"}`}
-                  onClick={() => setSelectedSpot(spot.id)}
+                  onClick={() => selectParking(spot)}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -1563,7 +1719,7 @@ function App() {
             </div>
             <ol className="mt-5 space-y-4 text-[13px] leading-relaxed text-[#686963]">
               <li><span className="mr-2 font-semibold text-[#a47b35]">1.</span>Γράψε την περιοχή ή τον προορισμό σου στην αναζήτηση.</li>
-              <li><span className="mr-2 font-semibold text-[#a47b35]">2.</span>Δες τα κοντινά parking στον χάρτη ή στη λίστα και σύγκρινε τις διαθέσιμες θέσεις.</li>
+              <li><span className="mr-2 font-semibold text-[#a47b35]">2.</span>Δες τις κοντινές θέσεις στον χάρτη ή στη λίστα και σύγκρινε τη διαθεσιμότητα.</li>
               <li><span className="mr-2 font-semibold text-[#a47b35]">3.</span>Για μελλοντική άφιξη, επίλεξε ώρα και δες την πρόβλεψη.</li>
             </ol>
             <button
@@ -1571,6 +1727,68 @@ function App() {
               onClick={() => setHowItWorksOpen(false)}
             >
               Κατάλαβα
+            </button>
+          </section>
+        </div>
+      )}
+
+      {contactOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#20211f]/40 p-4"
+          onClick={() => setContactOpen(false)}
+          role="presentation"
+        >
+          <section
+            aria-labelledby="contact-title"
+            aria-modal="true"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[1.4px] text-[#bd9141]">
+                  Επικοινωνία
+                </p>
+                <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.5px]" id="contact-title">
+                  Επικοινωνήστε μαζί μας
+                </h2>
+              </div>
+              <button
+                aria-label="Κλείσιμο επικοινωνίας"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[#777870] hover:bg-[#f4f3f0]"
+                onClick={() => setContactOpen(false)}
+                type="button"
+              >
+                <X size={17} />
+              </button>
+            </div>
+            <div className="mt-5 space-y-3">
+              <a
+                className="flex items-center justify-between rounded-xl border border-[#eeede9] px-4 py-3 text-[13px] font-medium transition hover:border-[#c9a45f] hover:bg-[#fbf8f2]"
+                href="mailto:hello@parkly.gr"
+              >
+                <span>hello@parkly.gr</span>
+                <ExternalLink size={14} className="text-[#bd9141]" />
+              </a>
+              <a
+                className="flex items-center justify-between rounded-xl border border-[#eeede9] px-4 py-3 text-[13px] font-medium transition hover:border-[#c9a45f] hover:bg-[#fbf8f2]"
+                href="tel:+302101234567"
+              >
+                <span>+30 210 123 4567</span>
+                <ExternalLink size={14} className="text-[#bd9141]" />
+              </a>
+              <div className="rounded-xl bg-[#faf9f6] px-4 py-3">
+                <p className="text-[10px] uppercase tracking-[1.2px] text-[#999a93]">Τοποθεσία</p>
+                <p className="mt-1 text-[13px] font-medium text-[#686963]">Αθήνα, Ελλάδα</p>
+              </div>
+            </div>
+            <button
+              className="mt-5 w-full rounded-xl bg-[#20211f] px-4 py-2.5 text-[12px] font-semibold text-white transition hover:bg-[#353630]"
+              onClick={() => setContactOpen(false)}
+              type="button"
+            >
+              Κλείσιμο
             </button>
           </section>
         </div>

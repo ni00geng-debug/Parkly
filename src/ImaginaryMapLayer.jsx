@@ -4,22 +4,20 @@ import { useMap } from "react-leaflet";
 
 const tileSize = 256;
 const blockSize = 128;
-const streetWidth = 10;
+const streetWidth = 11;
 
-const neighborhoods = [
-  { name: "ΚΥΨΕΛΗ", latitude: 37.993, longitude: 23.7344 },
-  { name: "ΕΞΑΡΧΕΙΑ", latitude: 37.9861, longitude: 23.7348 },
-  { name: "ΚΟΛΩΝΑΚΙ", latitude: 37.9799, longitude: 23.7408 },
+const areaLabels = [
+  { name: "ΑΧΑΡΝΕΣ", latitude: 38.081, longitude: 23.738 },
+  { name: "ΚΗΦΙΣΙΑ", latitude: 38.074, longitude: 23.811 },
+  { name: "ΠΑΤΗΣΙΑ", latitude: 38.017, longitude: 23.731 },
   { name: "ΣΥΝΤΑΓΜΑ", latitude: 37.9755, longitude: 23.7348 },
-  { name: "ΜΟΝΑΣΤΗΡΑΚΙ", latitude: 37.9763, longitude: 23.7255 },
-  { name: "ΠΛΑΚΑ", latitude: 37.9725, longitude: 23.7308 },
-  { name: "ΘΗΣΕΙΟ", latitude: 37.9764, longitude: 23.7209 },
-  { name: "ΠΑΓΚΡΑΤΙ", latitude: 37.9679, longitude: 23.7448 },
-  { name: "ΚΟΥΚΑΚΙ", latitude: 37.9645, longitude: 23.7275 },
-  { name: "ΑΜΠΕΛΟΚΗΠΟΙ", latitude: 37.9901, longitude: 23.7545 },
+  { name: "ΠΕΙΡΑΙΑΣ", latitude: 37.944, longitude: 23.647 },
+  { name: "ΚΑΛΛΙΘΕΑ", latitude: 37.9604, longitude: 23.6977 },
+  { name: "ΓΛΥΦΑΔΑ", latitude: 37.881, longitude: 23.744 },
+  { name: "ΡΑΦΗΝΑ", latitude: 38.022, longitude: 24.008 },
 ];
 
-const buildingColors = ["#ded8ca", "#e7dfd1", "#d9d8cd", "#e5d9ce", "#d8d7ce"];
+const buildingColors = ["#d2c8b3", "#c9c8b8", "#d9c9b9", "#c8c9bd", "#d7d2c4"];
 
 function getBlockRandom(x, y, building) {
   let value = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(building, 83492791);
@@ -42,8 +40,9 @@ function drawTile(canvas, coordinates) {
 
   canvas.width = tileSize;
   canvas.height = tileSize;
-  context.fillStyle = "#f3f0e8";
+  context.fillStyle = "#f5efdf";
   context.fillRect(0, 0, tileSize, tileSize);
+
   context.save();
   context.translate(-originX, -originY);
 
@@ -51,6 +50,14 @@ function drawTile(canvas, coordinates) {
     for (let blockY = minBlockY; blockY <= maxBlockY; blockY += 1) {
       const x = blockX * scaledBlockSize;
       const y = blockY * scaledBlockSize;
+      context.fillStyle = "#f5efdf";
+      context.fillRect(
+        x,
+        y,
+        scaledBlockSize,
+        scaledBlockSize,
+      );
+
       const verticalStreet = blockX % 8 === 0 ? 23 * scale : streetWidth * scale;
       const horizontalStreet = blockY % 8 === 0 ? 23 * scale : streetWidth * scale;
       const inset = 4 * scale;
@@ -61,7 +68,7 @@ function drawTile(canvas, coordinates) {
       if (isPark) {
         const parkX = x + verticalStreet + inset;
         const parkY = y + horizontalStreet + inset;
-        context.fillStyle = "#dce8d1";
+        context.fillStyle = "#c5dcb6";
         context.fillRect(parkX, parkY, availableWidth, availableHeight);
 
         const treeCount = 8;
@@ -91,9 +98,13 @@ function drawTile(canvas, coordinates) {
           const buildingWidth = Math.max(1, parcelWidth - paddingX * 2);
           const buildingHeight = Math.max(1, parcelHeight - paddingY * 2);
 
+          context.fillStyle = "rgba(77, 70, 56, 0.16)";
+          context.fillRect(buildingX + 1.5 * scale, buildingY + 1.5 * scale, buildingWidth, buildingHeight);
           context.fillStyle = buildingColors[Math.floor(getBlockRandom(blockX, blockY, seed + 41) * buildingColors.length)];
           context.fillRect(buildingX, buildingY, buildingWidth, buildingHeight);
-          context.strokeStyle = "#d0c8b9";
+          context.fillStyle = "rgba(255, 255, 255, 0.32)";
+          context.fillRect(buildingX + scale, buildingY + scale, Math.max(1, buildingWidth - 2 * scale), Math.max(1, scale));
+          context.strokeStyle = "#b8ad99";
           context.lineWidth = Math.max(0.5, 0.75 * scale);
           context.strokeRect(buildingX, buildingY, buildingWidth, buildingHeight);
         }
@@ -102,34 +113,32 @@ function drawTile(canvas, coordinates) {
   }
 
   for (let blockX = minBlockX; blockX <= maxBlockX + 1; blockX += 1) {
-    const roadX = blockX * scaledBlockSize;
-    const width = (blockX % 8 === 0 ? 23 : streetWidth) * scale;
-    context.fillStyle = blockX % 8 === 0 ? "#e8dfd0" : "#eae6dc";
-    context.fillRect(roadX, originY - 1, width, tileSize + 2);
+    for (let blockY = minBlockY; blockY <= maxBlockY + 1; blockY += 1) {
+      const roadX = blockX * scaledBlockSize;
+      const roadY = blockY * scaledBlockSize;
+      const width = (blockX % 8 === 0 ? 23 : streetWidth) * scale;
+      context.fillStyle = blockX % 8 === 0 ? "#d0cbbd" : "#faf7ef";
+      context.fillRect(roadX, roadY, width, scaledBlockSize);
+      if (blockX % 8 === 0) {
+        context.strokeStyle = "#faf7ef";
+        context.lineWidth = Math.max(1, scale);
+        context.beginPath();
+        context.moveTo(roadX + width / 2, roadY);
+        context.lineTo(roadX + width / 2, roadY + scaledBlockSize);
+        context.stroke();
+      }
 
-    if (blockX % 8 === 0) {
-      context.strokeStyle = "#f9f5ed";
-      context.lineWidth = Math.max(1, scale);
-      context.beginPath();
-      context.moveTo(roadX + width / 2, originY - 1);
-      context.lineTo(roadX + width / 2, originY + tileSize + 1);
-      context.stroke();
-    }
-  }
-
-  for (let blockY = minBlockY; blockY <= maxBlockY + 1; blockY += 1) {
-    const roadY = blockY * scaledBlockSize;
-    const width = (blockY % 8 === 0 ? 23 : streetWidth) * scale;
-    context.fillStyle = blockY % 8 === 0 ? "#e8dfd0" : "#eae6dc";
-    context.fillRect(originX - 1, roadY, tileSize + 2, width);
-
-    if (blockY % 8 === 0) {
-      context.strokeStyle = "#f9f5ed";
-      context.lineWidth = Math.max(1, scale);
-      context.beginPath();
-      context.moveTo(originX - 1, roadY + width / 2);
-      context.lineTo(originX + tileSize + 1, roadY + width / 2);
-      context.stroke();
+      const horizontalWidth = (blockY % 8 === 0 ? 23 : streetWidth) * scale;
+      context.fillStyle = blockY % 8 === 0 ? "#d0cbbd" : "#faf7ef";
+      context.fillRect(roadX, roadY, scaledBlockSize, horizontalWidth);
+      if (blockY % 8 === 0) {
+        context.strokeStyle = "#faf7ef";
+        context.lineWidth = Math.max(1, scale);
+        context.beginPath();
+        context.moveTo(roadX, roadY + horizontalWidth / 2);
+        context.lineTo(roadX + scaledBlockSize, roadY + horizontalWidth / 2);
+        context.stroke();
+      }
     }
   }
 
@@ -142,9 +151,9 @@ function drawTile(canvas, coordinates) {
   context.strokeStyle = "rgba(243, 240, 232, 0.9)";
   context.fillStyle = "#928b7c";
 
-  for (const neighborhood of neighborhoods) {
+  for (const neighborhood of areaLabels) {
     const point = L.CRS.EPSG3857.latLngToPoint(
-      [neighborhood.latitude, neighborhood.longitude],
+      L.latLng(neighborhood.latitude, neighborhood.longitude),
       coordinates.z,
     );
     const x = point.x - originX;

@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" preserveAspectRatio="none">
+  <defs>
+    <pattern id="blocks" width="132" height="116" patternUnits="userSpaceOnUse" patternTransform="rotate(-3)">
+      <rect x="7" y="7" width="116" height="102" rx="3" fill="#e6dfd0" stroke="#cfc5b2" stroke-width="1.5" />
+      <g stroke="#bdb19c" stroke-width="1">
+        <rect x="13" y="14" width="39" height="29" rx="2" fill="#cfc7b7" />
+        <path d="M16 17h33M16 21h33" stroke="#eee9de" />
+        <rect x="58" y="14" width="57" height="21" rx="2" fill="#d7c8b7" />
+        <path d="M61 17h51" stroke="#f2eadc" />
+        <rect x="58" y="42" width="26" height="56" rx="2" fill="#c7c8bd" />
+        <path d="M61 46v48" stroke="#ecebe2" />
+        <rect x="91" y="42" width="24" height="25" rx="2" fill="#d8cbb8" />
+        <path d="M94 45h18" stroke="#f3eddf" />
+        <rect x="91" y="74" width="24" height="24" rx="2" fill="#c9c4b5" />
+        <path d="M94 77h18" stroke="#eee9de" />
+        <rect x="13" y="52" width="35" height="46" rx="2" fill="#d5cbb8" />
+        <path d="M16 56h29M16 61h29" stroke="#f1eadc" />
+      </g>
+    </pattern>
+    <pattern id="parkTrees" width="42" height="38" patternUnits="userSpaceOnUse">
+      <circle cx="11" cy="12" r="6" fill="#88a77b" />
+      <circle cx="30" cy="26" r="7" fill="#9ab68a" />
+      <circle cx="36" cy="5" r="4" fill="#76986e" />
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="900" fill="#faf8f1" />
+  <rect width="1200" height="900" fill="url(#blocks)" />
+
+  <g>
+    <path d="M75 110h205v147H75z" fill="#c7d9b8" stroke="#fffdf7" stroke-width="10" />
+    <path d="M75 110h205v147H75z" fill="url(#parkTrees)" opacity=".8" />
+    <path d="M830 610h258v174H830z" fill="#c4d6b3" stroke="#fffdf7" stroke-width="10" />
+    <path d="M830 610h258v174H830z" fill="url(#parkTrees)" opacity=".8" />
+    <path d="M465 360h116v92H465z" fill="#c6d9b8" stroke="#fffdf7" stroke-width="9" />
+    <path d="M465 360h116v92H465z" fill="url(#parkTrees)" opacity=".8" />
+    <path d="M98 171h159M885 696h148" stroke="#f5f0e2" stroke-width="5" />
+  </g>
+
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M-30 320C225 275 365 365 555 315s405-112 705-48" stroke="#fffdf7" stroke-width="40" />
+    <path d="M-30 320C225 275 365 365 555 315s405-112 705-48" stroke="#d5cebf" stroke-width="29" />
+    <path d="M-30 320C225 275 365 365 555 315s405-112 705-48" stroke="#f6f1e7" stroke-width="2" stroke-dasharray="3 15" />
+
+    <path d="M335-30C390 165 335 330 410 495s82 269 25 465" stroke="#fffdf7" stroke-width="37" />
+    <path d="M335-30C390 165 335 330 410 495s82 269 25 465" stroke="#d2cbbb" stroke-width="27" />
+    <path d="M335-30C390 165 335 330 410 495s82 269 25 465" stroke="#f6f1e7" stroke-width="2" stroke-dasharray="3 15" />
+
+    <path d="M-20 720C240 640 430 710 620 665s390-105 630-58" stroke="#fffdf7" stroke-width="33" />
+    <path d="M-20 720C240 640 430 710 620 665s390-105 630-58" stroke="#d8d0c0" stroke-width="24" />
+    <path d="M780-20C720 190 805 355 740 515s-10 267 62 420" stroke="#fffdf7" stroke-width="31" />
+    <path d="M780-20C720 190 805 355 740 515s-10 267 62 420" stroke="#d8d0c0" stroke-width="22" />
+  </g>
+
+  <g fill="#78776c" font-family="sans-serif" font-size="17" font-weight="600" letter-spacing="1.4">
+    <text x="110" y="294" transform="rotate(-10 110 294)">ΛΕΩΦΟΡΟΣ ΚΕΝΤΡΟΥ</text>
+    <text x="448" y="180" transform="rotate(73 448 180)">ΟΔΟΣ ΑΘΗΝΑΣ</text>
+    <text x="860" y="690" fill="#607b58" font-size="15">ΔΗΜΟΤΙΚΟ ΠΑΡΚΟ</text>
+    <text x="105" y="98" fill="#607b58" font-size="15">ΠΛΑΤΕΙΑ ΕΛΕΥΘΕΡΙΑΣ</text>
+  </g>
+</svg>
