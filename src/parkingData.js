@@ -212,18 +212,29 @@ export const parkingSpots = neighborhoods.flatMap((neighborhood, areaIndex) => {
       current,
       price: `€${(1.5 + ((areaIndex + facilityIndex) % 6) * 0.2).toFixed(2).replace(".", ",")}`,
       type,
+      openingHours: ["24 ώρες", "06:00–23:00", "07:00–22:00"][(areaIndex + facilityIndex) % 3],
+      covered: (areaIndex + facilityIndex) % 2 === 0,
+      evCharging: (areaIndex + facilityIndex) % 4 === 0,
+      accessibleSpaces: 2 + ((areaIndex + facilityIndex) % 5),
       distance: `${Math.max(0.1, distance).toFixed(1).replace(".", ",")} km`,
     };
   });
 });
 
-export function getAvailableSpaces(spot, isFuture, selectedTime) {
+export function getAvailableSpaces(spot, isFuture, selectedTime, selectedDate) {
   if (!isFuture) return spot.current;
   const [hour, minute] = selectedTime.split(":").map(Number);
   const timeInMinutes = hour * 60 + minute;
   const dailyAvailabilityWave = Math.cos(
     ((timeInMinutes - 180) / 1440) * Math.PI * 2,
   );
+  const date = selectedDate ? new Date(`${selectedDate}T12:00:00`) : new Date();
+  const weeklyAvailabilityWave = Math.sin(
+    (date.getDay() / 7) * Math.PI * 2 + Number(spot.id.split("-")[0]),
+  );
   const timeAdjustment = Math.round(((dailyAvailabilityWave + 1) / 2) * 3);
-  return 2 + ((spot.current - 2 + timeAdjustment) % 3);
+  const dayAdjustment = Math.round(((weeklyAvailabilityWave + 1) / 2) * 2);
+  let forecast = 2 + ((spot.current - 2 + timeAdjustment + dayAdjustment) % 3);
+  if (forecast === spot.current) forecast = 2 + (forecast % 3);
+  return Math.min(spot.total, forecast);
 }

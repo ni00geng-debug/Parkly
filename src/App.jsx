@@ -10,16 +10,20 @@ import {
   useMap,
 } from "react-leaflet";
 import {
+  Accessibility,
   ArrowDownUp,
   ArrowRight,
   ArrowUpRight,
+  BatteryCharging,
   Bookmark,
   CalendarDays,
   Check,
   Clock3,
   Crosshair,
+  CreditCard,
   ExternalLink,
   Filter,
+  Footprints,
   History,
   LocateFixed,
   LogOut,
@@ -80,6 +84,12 @@ function getLocalTimeString(date = new Date()) {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
+function getNextHour(date = new Date()) {
+  const nextHour = new Date(date);
+  nextHour.setHours(nextHour.getHours() + 1, 0, 0, 0);
+  return nextHour;
+}
+
 function formatRouteDistance(meters) {
   return meters < 1000
     ? `${Math.round(meters)} μ.`
@@ -116,6 +126,45 @@ function isReservationActive(reservation, now = Date.now()) {
       ? startsAt + Number(reservation.duration) * 60 * 60 * 1000 > now
       : getNoShowDeadline(reservation) > now)
   );
+}
+
+function getAvailableForArrival(
+  spot,
+  isFuture,
+  selectedTime,
+  selectedDate,
+  reservations,
+  duration = 1,
+) {
+  const capacity = getAvailableSpaces(spot, isFuture, selectedTime, selectedDate);
+  const arrivalTime = isFuture
+    ? new Date(`${selectedDate}T${selectedTime}:00`).getTime()
+    : Date.now();
+  const departureTime = arrivalTime + duration * 60 * 60 * 1000;
+  const reservedCount = reservations.filter((reservation) => {
+    if (reservation.spotId !== spot.id || reservation.cancelledAt) return false;
+    const startsAt = getReservationStartTime(reservation);
+    const endsAt = startsAt + Number(reservation.duration) * 60 * 60 * 1000;
+    return (
+      Number.isFinite(startsAt) &&
+      Number.isFinite(endsAt) &&
+      startsAt < departureTime &&
+      endsAt > arrivalTime
+    );
+  }).length;
+  return Math.max(0, capacity - reservedCount);
+}
+
+function getDistanceBetweenSpots(first, second) {
+  const radians = (degrees) => (degrees * Math.PI) / 180;
+  const latitudeDelta = radians(second.latitude - first.latitude);
+  const longitudeDelta = radians(second.longitude - first.longitude);
+  const haversine =
+    Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(radians(first.latitude)) *
+      Math.cos(radians(second.latitude)) *
+      Math.sin(longitudeDelta / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
 }
 
 function FitParkingSpots({ spots, routeCoordinates }) {
@@ -161,7 +210,8 @@ function App() {
   const [query, setQuery] = useState("");
   const [destination, setDestination] = useState("");
   const [arrivalMode, setArrivalMode] = useState("now");
-  const [selectedTime, setSelectedTime] = useState("19:00");
+  const [selectedTime, setSelectedTime] = useState(() => getLocalTimeString(getNextHour()));
+  const [selectedDate, setSelectedDate] = useState(() => getLocalDateString(getNextHour()));
   const [view, setView] = useState("map");
   const [selectedSpot, setSelectedSpot] = useState(null);
   const [savedSpots, setSavedSpots] = useState([]);
@@ -177,6 +227,7 @@ function App() {
   );
   const [directionsSpot, setDirectionsSpot] = useState(null);
   const [directionsResult, setDirectionsResult] = useState(null);
+  const [directionsMode, setDirectionsMode] = useState("driving");
   const [directionsLoading, setDirectionsLoading] = useState(false);
   const [directionsError, setDirectionsError] = useState("");
   const [pendingRating, setPendingRating] = useState(null);
@@ -191,6 +242,16 @@ function App() {
   const [bookingError, setBookingError] = useState("");
   const [bookingDuration, setBookingDuration] = useState("2");
   const [bookingComplete, setBookingComplete] = useState(false);
+  const [fullParkingSpot, setFullParkingSpot] = useState(null);
+  const [alternativeSpot, setAlternativeSpot] = useState(null);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentNumber, setPaymentNumber] = useState("");
+  const [paymentExpiry, setPaymentExpiry] = useState("");
+  const [paymentCvv, setPaymentCvv] = useState("");
+  const [paymentError, setPaymentError] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState(() =>
+    JSON.parse(window.localStorage.getItem("parkly-demo-payment-method") || "null"),
+  );
   const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [reservations, setReservations] = useState(() =>
     JSON.parse(window.localStorage.getItem("parkly-reservations") || "[]"),
@@ -198,6 +259,7 @@ function App() {
   const [bookingsOpen, setBookingsOpen] = useState(false);
   const [bookingsTab, setBookingsTab] = useState("active");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const accountMenuRef = useRef(null);
   const [cancelConfirmationId, setCancelConfirmationId] = useState(null);
   const [comments, setComments] = useState(() =>
@@ -286,16 +348,17 @@ function App() {
       return selectedArea === "Κοντινά" || sortByDistance
         ? Number.parseFloat(a.distance.replace(",", ".")) -
             Number.parseFloat(b.distance.replace(",", "."))
-        : getAvailableSpaces(b, isFuture, selectedTime) -
-            getAvailableSpaces(a, isFuture, selectedTime);
+        : getAvailableForArrival(b, isFuture, selectedTime, selectedDate, reservations) -
+            getAvailableForArrival(a, isFuture, selectedTime, selectedDate, reservations);
     });
     return selectedArea === "Κοντινά" && !destination.trim()
       ? sortedSpots.slice(0, nearbyParkingLimit)
       : sortedSpots;
-  }, [destination, filteredSpots, isFuture, selectedArea, selectedTime, sortByDistance, sortByPrice]);
+  }, [destination, filteredSpots, isFuture, reservations, selectedArea, selectedDate, selectedTime, sortByDistance, sortByPrice]);
 
   const totalAvailable = spots.reduce(
-    (sum, spot) => sum + getAvailableSpaces(spot, isFuture, selectedTime),
+    (sum, spot) =>
+      sum + getAvailableForArrival(spot, isFuture, selectedTime, selectedDate, reservations),
     0,
   );
   const bookingHourlyRate = bookingSpot
@@ -304,18 +367,21 @@ function App() {
   const bookingEstimate = bookingHourlyRate * Number(bookingDuration);
 
   function toggleFavoritesView() {
+    setMobileMenuOpen(false);
     setFavoritesOnly((showingFavorites) => !showingFavorites);
     setView("list");
     document.getElementById("results")?.scrollIntoView({ behavior: "smooth" });
   }
 
   function openBookings(tab = "active") {
+    setMobileMenuOpen(false);
     setBookingsTab(tab);
     setBookingsOpen(true);
     setAccountMenuOpen(false);
   }
 
   function openFavorites() {
+    setMobileMenuOpen(false);
     setAccountMenuOpen(false);
     setFavoritesOnly(true);
     setView("list");
@@ -324,7 +390,48 @@ function App() {
     }, 0);
   }
 
+  function closePayment() {
+    setPaymentOpen(false);
+    setPaymentNumber("");
+    setPaymentExpiry("");
+    setPaymentCvv("");
+    setPaymentError("");
+  }
+
+  function submitPaymentMethod(event) {
+    event.preventDefault();
+    const digits = paymentNumber.replace(/\D/g, "");
+    const expiryMatch = /^(0[1-9]|1[0-2])\/(\d{2})$/.exec(paymentExpiry);
+    const cvv = paymentCvv.replace(/\D/g, "");
+    if (!/^\d{13,19}$/.test(digits) || !expiryMatch || !/^\d{3,4}$/.test(cvv)) {
+      setPaymentError("Έλεγξε τον αριθμό κάρτας, τη λήξη και το CVV.");
+      return;
+    }
+
+    const expiryMonth = Number(expiryMatch[1]);
+    const expiryYear = 2000 + Number(expiryMatch[2]);
+    const now = new Date();
+    if (
+      expiryYear < now.getFullYear() ||
+      (expiryYear === now.getFullYear() && expiryMonth < now.getMonth() + 1)
+    ) {
+      setPaymentError("Η κάρτα έχει λήξει.");
+      return;
+    }
+
+    const method = {
+      brand: digits.startsWith("4") ? "Visa" : digits.startsWith("5") ? "Mastercard" : "Κάρτα",
+      last4: digits.slice(-4),
+      expiry: paymentExpiry,
+    };
+    window.localStorage.setItem("parkly-demo-payment-method", JSON.stringify(method));
+    setPaymentMethod(method);
+    closePayment();
+    announce("Προστέθηκε δοκιμαστικός τρόπος πληρωμής.");
+  }
+
   function openExploration() {
+    setMobileMenuOpen(false);
     setFavoritesOnly(false);
     setView("map");
     setFilterOpen(false);
@@ -336,33 +443,15 @@ function App() {
   }
 
   function locateUser() {
-    if (!navigator.geolocation) {
-      setLocationError("Η συσκευή σου δεν υποστηρίζει εντοπισμό τοποθεσίας.");
-      announce("Η συσκευή σου δεν υποστηρίζει εντοπισμό τοποθεσίας.");
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        setLocationError("");
-        setUserLocation({
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-        });
-        announce("Η πραγματική τοποθεσία σου εμφανίστηκε στον χάρτη.");
-      },
-      (error) => {
-        const messages = {
-          1: "Δεν δόθηκε άδεια πρόσβασης στην τοποθεσία.",
-          2: "Δεν ήταν δυνατός ο εντοπισμός της τοποθεσίας σου.",
-          3: "Έληξε ο χρόνος αναμονής για τον εντοπισμό τοποθεσίας.",
-        };
-        const message = messages[error.code] || "Δεν ήταν δυνατός ο εντοπισμός της τοποθεσίας.";
+    getCurrentPosition()
+      .then(() => announce("Η πραγματική τοποθεσία σου εμφανίστηκε στον χάρτη."))
+      .catch((error) => {
+        const message = error instanceof Error
+          ? error.message
+          : "Δεν ήταν δυνατός ο εντοπισμός της τοποθεσίας.";
         setLocationError(message);
         announce(message);
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
-    );
+      });
   }
 
   function search(event) {
@@ -431,7 +520,12 @@ function App() {
       }
 
       navigator.geolocation.getCurrentPosition(
-        ({ coords }) => resolve({ latitude: coords.latitude, longitude: coords.longitude }),
+        ({ coords }) => {
+          const location = { latitude: coords.latitude, longitude: coords.longitude };
+          setLocationError("");
+          setUserLocation(location);
+          resolve(location);
+        },
         (error) => {
           const messages = {
             1: "Δεν δόθηκε άδεια πρόσβασης στην τοποθεσία.",
@@ -450,6 +544,7 @@ function App() {
     setDirectionsSpot(spot);
     setDirectionsResult(null);
     setDirectionsError("");
+    setDirectionsMode("driving");
     setView("map");
     calculateDirections(spot);
     window.setTimeout(() => {
@@ -475,29 +570,64 @@ function App() {
     setDirectionsError("");
     try {
       const origin = userLocation || await getCurrentPosition();
-      const response = await fetch(
-        `https://router.project-osrm.org/route/v1/driving/${origin.longitude},${origin.latitude};${spot.longitude},${spot.latitude}?overview=full&geometries=geojson&steps=false`,
+      const modes = [
+        {
+          mode: "driving",
+          endpoint: "https://router.project-osrm.org/route/v1/driving",
+          error: "Δεν ήταν διαθέσιμη η οδική διαδρομή.",
+        },
+        {
+          mode: "walking",
+          endpoint: "https://routing.openstreetmap.de/routed-foot/route/v1/driving",
+          error: "Δεν ήταν διαθέσιμη η πεζή διαδρομή.",
+        },
+      ];
+      const results = await Promise.all(
+        modes.map(async ({ mode, endpoint, error }) => {
+          try {
+            const response = await fetch(
+              `${endpoint}/${origin.longitude},${origin.latitude};${spot.longitude},${spot.latitude}?overview=full&geometries=geojson&steps=false`,
+            );
+            if (!response.ok) throw new Error(error);
+            const result = await response.json();
+            const route = result.routes?.[0];
+            if (result.code !== "Ok" || !route?.geometry?.coordinates?.length) {
+              throw new Error(error);
+            }
+            return {
+              mode,
+              route: {
+                coordinates: route.geometry.coordinates.map(([longitude, latitude]) => [
+                  latitude,
+                  longitude,
+                ]),
+                distance: route.distance,
+                duration: route.duration,
+              },
+            };
+          } catch {
+            return { mode, error };
+          }
+        }),
       );
-      if (!response.ok) {
-        throw new Error("Η υπηρεσία διαδρομών δεν είναι διαθέσιμη αυτή τη στιγμή.");
-      }
-
-      const result = await response.json();
-      const route = result.routes?.[0];
-      if (result.code !== "Ok" || !route?.geometry?.coordinates?.length) {
-        throw new Error("Δεν βρέθηκε διαδρομή για το συγκεκριμένο parking.");
-      }
 
       if (requestId !== directionsRequestId.current) return;
+      const routes = Object.fromEntries(
+        results.filter((result) => result.route).map(({ mode, route }) => [mode, route]),
+      );
+      const errors = Object.fromEntries(
+        results.filter((result) => result.error).map(({ mode, error }) => [mode, error]),
+      );
+      if (Object.keys(routes).length === 0) {
+        throw new Error("Δεν ήταν δυνατός ο υπολογισμός διαδρομών αυτή τη στιγμή.");
+      }
       setDirectionsResult({
         origin,
-        coordinates: route.geometry.coordinates.map(([longitude, latitude]) => [
-          latitude,
-          longitude,
-        ]),
-        distance: route.distance,
-        duration: route.duration,
+        routes,
+        errors,
       });
+      setDirectionsMode(routes.driving ? "driving" : "walking");
+      setDirectionsError(Object.values(errors).join(" "));
     } catch (error) {
       if (requestId !== directionsRequestId.current) return;
       setDirectionsError(
@@ -552,15 +682,52 @@ function App() {
   }
 
   function openBooking(spot) {
+    const requestedMode = isFuture ? "scheduled" : "immediate";
+    const requestedDate = isFuture ? selectedDate : getLocalDateString();
+    const requestedTime = isFuture ? selectedTime : getLocalTimeString();
+    const available = getAvailableForArrival(
+      spot,
+      isFuture,
+      requestedTime,
+      requestedDate,
+      reservations,
+      2,
+    );
+    if (available === 0) {
+      const alternative = parkingSpots
+        .filter(
+          (candidate) =>
+            candidate.id !== spot.id &&
+            getAvailableForArrival(
+              candidate,
+              isFuture,
+              requestedTime,
+              requestedDate,
+              reservations,
+              2,
+            ) > 0,
+        )
+        .sort(
+          (first, second) =>
+            Number(second.area === spot.area) - Number(first.area === spot.area) ||
+            getDistanceBetweenSpots(spot, first) - getDistanceBetweenSpots(spot, second),
+        )[0] || null;
+      setFullParkingSpot(spot);
+      setAlternativeSpot(alternative);
+      return;
+    }
+
+    setFullParkingSpot(null);
+    setAlternativeSpot(null);
     if (!authUser) {
-      setPendingBookingSpot({ spot, mode: isFuture ? "scheduled" : "immediate" });
+      setPendingBookingSpot({ spot, mode: requestedMode });
       openAuth();
       return;
     }
     setBookingSpot(spot);
-    setBookingMode(isFuture ? "scheduled" : "immediate");
-    setBookingDate(getLocalDateString());
-    setBookingTime(isFuture ? selectedTime : getLocalTimeString());
+    setBookingMode(requestedMode);
+    setBookingDate(requestedDate);
+    setBookingTime(requestedTime);
     setBookingDeadline(null);
     setBookingError("");
     setBookingDuration("2");
@@ -580,6 +747,41 @@ function App() {
       (bookingMode === "scheduled" && startTime <= now.getTime())
     ) {
       setBookingError("Επίλεξε μελλοντική ημερομηνία και ώρα για την κράτηση.");
+      return;
+    }
+    if (
+      getAvailableForArrival(
+        bookingSpot,
+        bookingMode === "scheduled",
+        bookingTime,
+        bookingDate,
+        reservations,
+        Number(bookingDuration),
+      ) === 0
+    ) {
+      const fullSpot = bookingSpot;
+      setBookingSpot(null);
+      const alternative = parkingSpots
+        .filter(
+          (candidate) =>
+            candidate.id !== fullSpot.id &&
+            getAvailableForArrival(
+              candidate,
+              bookingMode === "scheduled",
+              bookingTime,
+              bookingDate,
+              reservations,
+              Number(bookingDuration),
+            ) > 0,
+        )
+        .sort(
+          (first, second) =>
+            Number(second.area === fullSpot.area) - Number(first.area === fullSpot.area) ||
+            getDistanceBetweenSpots(fullSpot, first) -
+              getDistanceBetweenSpots(fullSpot, second),
+        )[0] || null;
+      setFullParkingSpot(fullSpot);
+      setAlternativeSpot(alternative);
       return;
     }
 
@@ -655,7 +857,7 @@ function App() {
       setPendingBookingSpot(null);
       setBookingSpot(spot);
       setBookingMode(mode);
-      setBookingDate(getLocalDateString());
+      setBookingDate(mode === "scheduled" ? selectedDate : getLocalDateString());
       setBookingTime(mode === "scheduled" ? selectedTime : getLocalTimeString());
       setBookingDeadline(null);
       setBookingError("");
@@ -756,7 +958,7 @@ function App() {
   }
 
   useEffect(() => {
-    if (!howItWorksOpen && !contactOpen && !authOpen && !bookingSpot && !bookingsOpen && !accountMenuOpen) return undefined;
+    if (!howItWorksOpen && !contactOpen && !authOpen && !bookingSpot && !bookingsOpen && !accountMenuOpen && !mobileMenuOpen && !paymentOpen) return undefined;
     function closeOnEscape(event) {
       if (event.key === "Escape") {
         setHowItWorksOpen(false);
@@ -765,11 +967,19 @@ function App() {
         setBookingSpot(null);
         setBookingsOpen(false);
         setAccountMenuOpen(false);
+        setMobileMenuOpen(false);
+        closePayment();
       }
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [accountMenuOpen, authOpen, bookingSpot, bookingsOpen, contactOpen, howItWorksOpen]);
+  }, [accountMenuOpen, authOpen, bookingSpot, bookingsOpen, contactOpen, howItWorksOpen, mobileMenuOpen, paymentOpen]);
+
+  useEffect(() => {
+    if (locationRequestStarted.current) return;
+    locationRequestStarted.current = true;
+    locateUser();
+  }, []);
 
   useEffect(() => {
     if (!accountMenuOpen) return undefined;
@@ -793,6 +1003,14 @@ function App() {
   useEffect(() => {
     window.localStorage.setItem("parkly-reservations", JSON.stringify(reservations));
   }, [reservations]);
+
+  useEffect(() => {
+    if (paymentMethod) {
+      window.localStorage.setItem("parkly-demo-payment-method", JSON.stringify(paymentMethod));
+    } else {
+      window.localStorage.removeItem("parkly-demo-payment-method");
+    }
+  }, [paymentMethod]);
 
   useEffect(() => {
     function updateReservationStatus() {
@@ -863,6 +1081,9 @@ function App() {
               <p className="mt-3 max-w-[560px] text-[13px] leading-6 text-[#777870]">
                 Ανακάλυψε διαθέσιμες θέσεις σε περιοχές της Αθήνας, δες την κατάσταση,
                 κράτησε τη θέση σου και αποθήκευσε τα αγαπημένα σου.
+              </p>
+              <p className="mt-2 text-[11px] leading-relaxed text-[#888981]">
+                Για να εμφανιστεί η τοποθεσία σου και να υπολογίζονται οι διαδρομές, θα ζητηθεί άδεια πρόσβασης από τη συσκευή σου.
               </p>
               <div className="mt-5 grid gap-2 sm:grid-cols-3">
                 {[
@@ -936,17 +1157,26 @@ function App() {
             </button>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             <button
-              aria-label={`Οι κρατήσεις μου (${activeReservations.length})`}
+              aria-label={mobileMenuOpen ? "Κλείσιμο μενού" : "Άνοιγμα μενού"}
+              aria-expanded={mobileMenuOpen}
               className="flex h-9 w-9 items-center justify-center rounded-full border border-[#e8e7e2] text-[#55564f] md:hidden"
-              onClick={() => openBookings("active")}
+              onClick={() => setMobileMenuOpen((open) => !open)}
               type="button"
             >
-              <CalendarDays size={16} />
+              {mobileMenuOpen ? <X size={16} /> : <Menu size={16} />}
             </button>
             <button
-              className="flex items-center gap-2 rounded-full border border-[#e8e7e2] px-3 py-2 text-[11px] font-medium transition hover:border-[#c5a15e] sm:px-4 sm:text-[12px]"
+              aria-label="Διαχείριση τρόπου πληρωμής"
+              className="hidden h-9 w-9 items-center justify-center rounded-full border border-[#e8e7e2] text-[#55564f] transition hover:border-[#c5a15e] hover:text-[#bd9141] md:flex"
+              onClick={() => setPaymentOpen(true)}
+              type="button"
+            >
+              <CreditCard size={16} />
+            </button>
+            <button
+              className="hidden items-center gap-2 rounded-full border border-[#e8e7e2] px-3 py-2 text-[11px] font-medium transition hover:border-[#c5a15e] sm:flex sm:px-4 sm:text-[12px]"
               onClick={() => {
                 if (!authUser) openAuth();
                 else setAccountMenuOpen((open) => !open);
@@ -965,7 +1195,7 @@ function App() {
             </button>
             <div className="relative" ref={accountMenuRef}>
               <button
-                aria-label="Μενού λογαριασμού"
+                aria-label={authUser ? "Μενού λογαριασμού" : "Σύνδεση"}
                 aria-expanded={accountMenuOpen}
                 aria-haspopup="menu"
                 className="flex h-9 w-9 items-center justify-center rounded-full bg-[#eee8dc] text-xs font-semibold text-[#82652e] transition hover:ring-2 hover:ring-[#d8c49e]"
@@ -1013,6 +1243,17 @@ function App() {
                     <Bookmark size={14} /> Τα αγαπημένα μου
                   </button>
                   <button
+                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[11px] text-[#55564f] hover:bg-[#f8f7f4]"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setPaymentOpen(true);
+                    }}
+                    role="menuitem"
+                    type="button"
+                  >
+                    <CreditCard size={14} /> Τρόπος πληρωμής
+                  </button>
+                  <button
                     className="mt-1 flex w-full items-center gap-2 border-t border-[#f0efec] px-4 pt-3 text-left text-[11px] text-[#9b3c32] hover:bg-[#fcf5f2]"
                     onClick={() => {
                       setAccountMenuOpen(false);
@@ -1028,6 +1269,65 @@ function App() {
             </div>
           </div>
         </div>
+        {mobileMenuOpen && (
+          <nav
+            aria-label="Μενού πλοήγησης"
+            className="absolute left-0 right-0 top-full z-30 border-t border-[#eeede9] bg-white px-5 py-3 shadow-lg md:hidden"
+          >
+            <button
+              className="block w-full rounded-lg px-3 py-3 text-left text-[13px] font-medium text-[#55564f] hover:bg-[#f8f7f4]"
+              onClick={openExploration}
+              type="button"
+            >
+              Εξερεύνηση
+            </button>
+            <button
+              aria-pressed={favoritesOnly}
+              className="block w-full rounded-lg px-3 py-3 text-left text-[13px] font-medium text-[#55564f] hover:bg-[#f8f7f4]"
+              onClick={toggleFavoritesView}
+              type="button"
+            >
+              {favoritesOnly ? "Όλα τα parking" : `Τα αγαπημένα μου${savedSpots.length ? ` (${savedSpots.length})` : ""}`}
+            </button>
+            <button
+              className="block w-full rounded-lg px-3 py-3 text-left text-[13px] font-medium text-[#55564f] hover:bg-[#f8f7f4]"
+              onClick={() => openBookings("active")}
+              type="button"
+            >
+              Οι κρατήσεις μου ({activeReservations.length})
+            </button>
+            <button
+              className="block w-full rounded-lg px-3 py-3 text-left text-[13px] font-medium text-[#55564f] hover:bg-[#f8f7f4]"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setHowItWorksOpen(true);
+              }}
+              type="button"
+            >
+              Πώς λειτουργεί
+            </button>
+            <button
+              className="block w-full rounded-lg px-3 py-3 text-left text-[13px] font-medium text-[#55564f] hover:bg-[#f8f7f4]"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setContactOpen(true);
+              }}
+              type="button"
+            >
+              Επικοινωνήστε μαζί μας
+            </button>
+            <button
+              className="block w-full rounded-lg px-3 py-3 text-left text-[13px] font-medium text-[#55564f] hover:bg-[#f8f7f4]"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setPaymentOpen(true);
+              }}
+              type="button"
+            >
+              Τρόπος πληρωμής
+            </button>
+          </nav>
+        )}
       </header>
 
       <main className="mx-auto max-w-[1440px] px-5 pb-10 pt-8 sm:px-8 sm:pt-10 lg:px-12">
@@ -1102,55 +1402,86 @@ function App() {
                 <button
                   aria-pressed={!isFuture}
                   className={`rounded-md px-2 py-1 text-[12px] transition ${!isFuture ? "bg-[#f3f0e9] font-semibold text-[#715827]" : "text-[#82837d] hover:bg-[#f7f6f3]"}`}
-                  onClick={() => setArrivalMode("now")}
+                  onClick={() => {
+                    setArrivalMode("now");
+                    setSelectedDate(getLocalDateString());
+                  }}
                 >
                   Τώρα
                 </button>
                 <button
                   aria-pressed={isFuture}
                   className={`flex items-center gap-1 rounded-md px-2 py-1 text-[12px] transition ${isFuture ? "bg-[#f3f0e9] font-semibold text-[#715827]" : "text-[#82837d] hover:bg-[#f7f6f3]"}`}
-                  onClick={() => setArrivalMode("future")}
+                  onClick={() => {
+                    const nextHour = getNextHour();
+                    setArrivalMode("future");
+                    setSelectedDate(getLocalDateString(nextHour));
+                    setSelectedTime(getLocalTimeString(nextHour));
+                  }}
                 >
                   <CalendarDays size={13} /> Μελλοντική
                 </button>
-                {isFuture && (
-                  <div className="ml-auto flex items-center gap-1">
-                    <label>
-                      <span className="sr-only">Ώρα άφιξης, από 0 έως 23</span>
-                      <select
-                        aria-label="Ώρα άφιξης, από 0 έως 23"
-                        className="rounded-md border border-[#e9e3d6] bg-[#fcfaf6] px-1.5 py-1 text-[12px] font-semibold text-[#765b29] outline-none focus:border-[#c8a35d]"
-                        onChange={(event) =>
-                          setSelectedTime(`${event.target.value}:${selectedTime.slice(3)}`)
-                        }
-                        value={selectedTime.slice(0, 2)}
-                      >
-                        {Array.from({ length: 24 }, (_, hour) => {
-                          const value = String(hour).padStart(2, "0");
-                          return <option key={value} value={value}>{value}</option>;
-                        })}
-                      </select>
-                    </label>
-                    <span aria-hidden="true" className="text-[12px] font-semibold text-[#765b29]">:</span>
-                    <label>
-                      <span className="sr-only">Λεπτά άφιξης</span>
-                      <select
-                        aria-label="Λεπτά άφιξης"
-                        className="rounded-md border border-[#e9e3d6] bg-[#fcfaf6] px-1.5 py-1 text-[12px] font-semibold text-[#765b29] outline-none focus:border-[#c8a35d]"
-                        onChange={(event) =>
-                          setSelectedTime(`${selectedTime.slice(0, 2)}:${event.target.value}`)
-                        }
-                        value={selectedTime.slice(3)}
-                      >
-                        {Array.from({ length: 60 }, (_, minute) => {
-                          const value = String(minute).padStart(2, "0");
-                          return <option key={value} value={value}>{value}</option>;
-                        })}
-                      </select>
-                    </label>
-                  </div>
-                )}
               </div>
+              {isFuture && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <label>
+                    <span className="sr-only">Ημερομηνία άφιξης</span>
+                    <input
+                      aria-label="Ημερομηνία άφιξης"
+                      className="rounded-md border border-[#e9e3d6] bg-[#fcfaf6] px-1.5 py-1 text-[11px] font-semibold text-[#765b29] outline-none focus:border-[#c8a35d]"
+                      min={getLocalDateString()}
+                      onChange={(event) => {
+                        const nextDate = event.target.value;
+                        if (!nextDate) return;
+                        setSelectedDate(nextDate);
+                        if (
+                          nextDate === getLocalDateString() &&
+                          new Date(`${nextDate}T${selectedTime}:00`) <= new Date()
+                        ) {
+                          const nextHour = getNextHour();
+                          setSelectedDate(getLocalDateString(nextHour));
+                          setSelectedTime(getLocalTimeString(nextHour));
+                        }
+                      }}
+                      type="date"
+                      value={selectedDate}
+                    />
+                  </label>
+                  <label>
+                    <span className="sr-only">Ώρα άφιξης, από 0 έως 23</span>
+                    <select
+                      aria-label="Ώρα άφιξης, από 0 έως 23"
+                      className="rounded-md border border-[#e9e3d6] bg-[#fcfaf6] px-1.5 py-1 text-[12px] font-semibold text-[#765b29] outline-none focus:border-[#c8a35d]"
+                      onChange={(event) =>
+                        setSelectedTime(`${event.target.value}:${selectedTime.slice(3)}`)
+                      }
+                      value={selectedTime.slice(0, 2)}
+                    >
+                      {Array.from({ length: 24 }, (_, hour) => {
+                        const value = String(hour).padStart(2, "0");
+                        return <option key={value} value={value}>{value}</option>;
+                      })}
+                    </select>
+                  </label>
+                  <span aria-hidden="true" className="text-[12px] font-semibold text-[#765b29]">:</span>
+                  <label>
+                    <span className="sr-only">Λεπτά άφιξης</span>
+                    <select
+                      aria-label="Λεπτά άφιξης"
+                      className="rounded-md border border-[#e9e3d6] bg-[#fcfaf6] px-1.5 py-1 text-[12px] font-semibold text-[#765b29] outline-none focus:border-[#c8a35d]"
+                      onChange={(event) =>
+                        setSelectedTime(`${selectedTime.slice(0, 2)}:${event.target.value}`)
+                      }
+                      value={selectedTime.slice(3)}
+                    >
+                      {Array.from({ length: 60 }, (_, minute) => {
+                        const value = String(minute).padStart(2, "0");
+                        return <option key={value} value={value}>{value}</option>;
+                      })}
+                    </select>
+                  </label>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1174,7 +1505,7 @@ function App() {
               </span>
             </div>
             <p className="mt-1 text-[11px] text-[#8c8d86]">
-              {destination || "Όλες οι περιοχές"} · {isFuture ? `Άφιξη στις ${selectedTime}` : "Άφιξη τώρα"}
+              {destination || "Όλες οι περιοχές"} · {isFuture ? `Άφιξη ${new Date(`${selectedDate}T12:00:00`).toLocaleDateString("el-GR")} στις ${selectedTime}` : "Άφιξη τώρα"}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -1272,13 +1603,67 @@ function App() {
               </span>
               <div>
                 <p className="text-[11px] font-semibold text-[#6c5428]">Προβλεπόμενη διαθεσιμότητα</p>
-                <p className="text-[10px] text-[#9a8868]">Εκτίμηση για τις {selectedTime}</p>
+                <p className="text-[10px] text-[#9a8868]">
+                  Εκτίμηση για {new Date(`${selectedDate}T12:00:00`).toLocaleDateString("el-GR")} στις {selectedTime}
+                </p>
               </div>
             </div>
             <span className="text-[11px] font-medium text-[#856a39]">
               {totalAvailable} θέσεις εκτιμώμενες συνολικά
             </span>
           </div>
+        )}
+
+        {fullParkingSpot && (
+          <section
+            aria-label="Εναλλακτικό parking"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#eadbd7] bg-[#fcf7f5] px-4 py-3"
+          >
+            <div>
+              <p className="text-[12px] font-semibold text-[#805046]">
+                Το {fullParkingSpot.name} δεν έχει διαθέσιμες θέσεις για την επιλεγμένη ώρα.
+              </p>
+              {alternativeSpot ? (
+                <p className="mt-1 text-[11px] text-[#777870]">
+                  Κοντινή εναλλακτική: {alternativeSpot.name} ·{" "}
+                  {getAvailableForArrival(
+                    alternativeSpot,
+                    isFuture,
+                    isFuture ? selectedTime : getLocalTimeString(),
+                    isFuture ? selectedDate : getLocalDateString(),
+                    reservations,
+                  )}{" "}
+                  διαθέσιμες θέσεις
+                </p>
+              ) : (
+                <p className="mt-1 text-[11px] text-[#777870]">
+                  Δεν βρέθηκε άλλη διαθέσιμη θέση στην περιοχή για αυτή την ώρα.
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {alternativeSpot && (
+                <button
+                  className="rounded-lg bg-[#20211f] px-3 py-2 text-[10px] font-semibold text-white"
+                  onClick={() => openBooking(alternativeSpot)}
+                  type="button"
+                >
+                  Επιλογή εναλλακτικού
+                </button>
+              )}
+              <button
+                aria-label="Κλείσιμο πρότασης εναλλακτικού parking"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[#777870] hover:bg-white"
+                onClick={() => {
+                  setFullParkingSpot(null);
+                  setAlternativeSpot(null);
+                }}
+                type="button"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          </section>
         )}
 
         {directionsSpot && (
@@ -1312,28 +1697,64 @@ function App() {
               </button>
             </div>
             {directionsResult ? (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#f0efec] pt-4">
-                <div className="flex gap-6">
-                  <div>
-                    <p className="text-[17px] font-semibold">{formatRouteDistance(directionsResult.distance)}</p>
-                    <p className="mt-0.5 text-[10px] text-[#888981]">οδική απόσταση</p>
-                  </div>
-                  <div>
-                    <p className="text-[17px] font-semibold">{formatRouteDuration(directionsResult.duration)}</p>
-                    <p className="mt-0.5 text-[10px] text-[#888981]">εκτιμώμενος χρόνος</p>
-                  </div>
+              <div className="mt-4 border-t border-[#f0efec] pt-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {[
+                    { mode: "driving", label: "Με αυτοκίνητο", Icon: Navigation },
+                    { mode: "walking", label: "Με τα πόδια", Icon: Footprints },
+                  ].map(({ mode, label, Icon }) => {
+                    const route = directionsResult.routes[mode];
+                    return (
+                      <div
+                        className={`rounded-xl border p-3 ${
+                          directionsMode === mode
+                            ? "border-[#d8c49e] bg-[#fcfaf5]"
+                            : "border-[#eeede9] bg-white"
+                        }`}
+                        key={mode}
+                      >
+                        <button
+                          aria-pressed={directionsMode === mode}
+                          className="flex w-full items-center gap-2 text-left text-[11px] font-semibold"
+                          disabled={!route}
+                          onClick={() => setDirectionsMode(mode)}
+                          type="button"
+                        >
+                          <Icon size={14} className="text-[#a47b35]" />
+                          {label}
+                        </button>
+                        {route ? (
+                          <>
+                            <p className="mt-2 text-[16px] font-semibold">
+                              {formatRouteDistance(route.distance)}
+                              <span className="ml-2 text-[11px] font-medium text-[#686963]">
+                                {formatRouteDuration(route.duration)}
+                              </span>
+                            </p>
+                            <a
+                              className="mt-2 inline-flex items-center gap-1 text-[10px] font-semibold text-[#8a6c34] hover:underline"
+                              href={`https://www.google.com/maps/dir/?api=1&origin=${directionsResult.origin.latitude},${directionsResult.origin.longitude}&destination=${directionsSpot.latitude},${directionsSpot.longitude}&travelmode=${mode === "walking" ? "walking" : "driving"}`}
+                              rel="noreferrer"
+                              target="_blank"
+                            >
+                              Άνοιγμα διαδρομής <ExternalLink size={11} />
+                            </a>
+                          </>
+                        ) : (
+                          <p className="mt-2 text-[10px] text-[#9b3c32]">
+                            {directionsResult.errors[mode] || "Δεν βρέθηκε διαδρομή."}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-                <a
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#20211f] px-3 py-2.5 text-[11px] font-semibold text-white transition hover:bg-[#353630]"
-                  href={`https://www.google.com/maps/dir/?api=1&origin=${directionsResult.origin.latitude},${directionsResult.origin.longitude}&destination=${directionsSpot.latitude},${directionsSpot.longitude}&travelmode=driving`}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  Άνοιγμα διαδρομής <ExternalLink size={13} />
-                </a>
-                <p className="w-full text-[10px] text-[#888981]">
-                  Εκτίμηση οδήγησης χωρίς τρέχουσα κίνηση. Η τοποθεσία χρησιμοποιήθηκε για τον υπολογισμό μέσω OSRM.
+                <p className="mt-3 text-[10px] text-[#888981]">
+                  Οι χρόνοι είναι εκτιμήσεις χωρίς τρέχουσα κίνηση. Η τοποθεσία χρησιμοποιήθηκε για δρομολόγηση OpenStreetMap.
                 </p>
+                {directionsError && (
+                  <p className="mt-2 text-[10px] text-[#9b3c32]" role="status">{directionsError}</p>
+                )}
               </div>
             ) : (
               <div className="mt-4 border-t border-[#f0efec] pt-4">
@@ -1377,7 +1798,7 @@ function App() {
                 <ImaginaryMapLayer />
                 <FocusUserLocation location={userLocation} />
                 <FitParkingSpots
-                  routeCoordinates={directionsResult?.coordinates}
+                  routeCoordinates={directionsResult?.routes?.[directionsMode]?.coordinates}
                   spots={spots}
                 />
                 {userLocation && (
@@ -1389,11 +1810,11 @@ function App() {
                     <Tooltip direction="top">Η πραγματική τοποθεσία σου</Tooltip>
                   </CircleMarker>
                 )}
-                {directionsResult && (
+                {directionsResult?.routes?.[directionsMode] && (
                   <>
                     <Polyline
                       pathOptions={{ color: "#b78331", opacity: 0.9, weight: 6 }}
-                      positions={directionsResult.coordinates}
+                      positions={directionsResult.routes[directionsMode].coordinates}
                     />
                     <CircleMarker
                       center={[
@@ -1420,10 +1841,12 @@ function App() {
                   showCoverageOnHover={false}
                 >
                   {spots.map((spot) => {
-                    const available = getAvailableSpaces(
+                    const available = getAvailableForArrival(
                       spot,
                       isFuture,
                       selectedTime,
+                      selectedDate,
+                      reservations,
                     );
                     const selected = spot.id === selectedSpot;
                     const icon = divIcon({
@@ -1467,6 +1890,11 @@ function App() {
                 <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[#b79c67]" />
                 Διαθέσιμες θέσεις
               </div>
+              {locationError && (
+                <p className="absolute bottom-4 right-14 max-w-[55%] rounded-lg border border-white/80 bg-white/90 px-3 py-2 text-[10px] text-red-700 shadow-sm backdrop-blur" role="alert">
+                  {locationError}
+                </p>
+              )}
             </div>
           )}
 
@@ -1500,7 +1928,13 @@ function App() {
                 </button>
               </div>
             ) : spots.map((spot) => {
-              const available = getAvailableSpaces(spot, isFuture, selectedTime);
+              const available = getAvailableForArrival(
+                spot,
+                isFuture,
+                selectedTime,
+                selectedDate,
+                reservations,
+              );
               const isSelected = selectedSpot === spot.id;
               const saved = savedSpots.includes(spot.id);
               return (
@@ -1583,6 +2017,31 @@ function App() {
                       <p className="mt-1 text-[9px] text-[#888981]">ανά ώρα</p>
                     </div>
                   </div>
+
+                  <div
+                    aria-label="Χαρακτηριστικά parking"
+                    className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg bg-[#faf9f6] px-3 py-2.5 text-[10px] text-[#686963]"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Clock3 size={12} className="shrink-0 text-[#a47b35]" />
+                      {spot.openingHours}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <MapPin size={12} className="shrink-0 text-[#a47b35]" />
+                      {spot.covered ? "Στεγασμένο" : "Υπαίθριο"}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <BatteryCharging size={12} className="shrink-0 text-[#a47b35]" />
+                      {spot.evCharging ? "Φόρτιση EV" : "Χωρίς φόρτιση EV"}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <Accessibility size={12} className="shrink-0 text-[#a47b35]" />
+                      {spot.accessibleSpaces} θέσεις ΑμεΑ
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[9px] text-[#a2a29b]">
+                    Ενδεικτικά στοιχεία mockup
+                  </p>
 
                   {isFuture && (
                     <div className="mt-3 flex items-center justify-between rounded-lg bg-[#faf8f3] px-2.5 py-2">
@@ -1830,6 +2289,32 @@ function App() {
               <p className="mt-1 text-[11px] text-[#777870]">{bookingSpot.address}</p>
               <p className="mt-2 text-[11px] text-[#777870]">{bookingSpot.price} / ώρα</p>
             </div>
+            {!bookingComplete && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#eeede9] px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <CreditCard size={16} className="text-[#a47b35]" />
+                  <div>
+                    <p className="text-[11px] font-semibold">
+                      {paymentMethod
+                        ? `${paymentMethod.brand} •••• ${paymentMethod.last4}`
+                        : "Δεν έχει προστεθεί κάρτα"}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-[#888981]">
+                      {paymentMethod
+                        ? `Λήξη ${paymentMethod.expiry}`
+                        : "Προσθήκη δοκιμαστικής κάρτας"}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  className="text-[10px] font-semibold text-[#8a6c34] underline underline-offset-2"
+                  onClick={() => setPaymentOpen(true)}
+                  type="button"
+                >
+                  {paymentMethod ? "Αλλαγή" : "Προσθήκη κάρτας"}
+                </button>
+              </div>
+            )}
 
             {bookingComplete ? (
               <div className="mt-5">
@@ -1876,7 +2361,7 @@ function App() {
                   </p>
                 )}
                 <p className="mt-3 text-[11px] leading-relaxed text-[#888981]">
-                  Για πραγματική δέσμευση θέσης απαιτείται επιβεβαίωση από το parking. Δεν πραγματοποιείται πληρωμή μέσα από την εφαρμογή.
+                  Για πραγματική δέσμευση θέσης απαιτείται επιβεβαίωση από το parking. Η πληρωμή κάρτας είναι δοκιμαστική και δεν πραγματοποιείται χρέωση.
                 </p>
                 <button
                   className="mt-5 w-full rounded-xl bg-[#20211f] px-4 py-2.5 text-[12px] font-semibold text-white transition hover:bg-[#353630]"
@@ -1908,8 +2393,8 @@ function App() {
                       className={`rounded-md px-3 py-2 text-[11px] font-medium ${bookingMode === "scheduled" ? "bg-white text-[#20211f] shadow-sm" : "text-[#777870]"}`}
                       onClick={() => {
                         setBookingMode("scheduled");
-                        setBookingDate(getLocalDateString());
-                        setBookingTime(getLocalTimeString(new Date(Date.now() + 60 * 60 * 1000)));
+                        setBookingDate(selectedDate);
+                        setBookingTime(selectedTime);
                         setBookingError("");
                       }}
                       type="button"
@@ -1929,7 +2414,7 @@ function App() {
                           className="mt-1.5 w-full rounded-lg border border-[#e9e8e3] px-3 py-2.5 text-[13px] outline-none focus:border-[#c8a35d]"
                           min={getLocalDateString()}
                           onChange={(event) => {
-                            setBookingDate(event.target.value);
+                            if (event.target.value) setBookingDate(event.target.value);
                             setBookingError("");
                           }}
                           required
@@ -2014,6 +2499,129 @@ function App() {
                 </form>
               </div>
             )}
+          </section>
+        </div>
+      )}
+
+      {paymentOpen && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-[#20211f]/50 p-4"
+          onClick={closePayment}
+        >
+          <section
+            aria-labelledby="payment-title"
+            aria-modal="true"
+            className="my-auto w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[1.4px] text-[#bd9141]">
+                  parkly.
+                </p>
+                <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.5px]" id="payment-title">
+                  Τρόπος πληρωμής
+                </h2>
+              </div>
+              <button
+                aria-label="Κλείσιμο τρόπου πληρωμής"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[#777870] hover:bg-[#f4f3f0]"
+                onClick={closePayment}
+                type="button"
+              >
+                <X size={17} />
+              </button>
+            </div>
+            <p className="mt-3 rounded-xl border border-[#eadbbd] bg-[#fcfaf5] px-3 py-2.5 text-[11px] leading-relaxed text-[#6c5428]">
+              Demo mockup: μην εισάγεις πραγματικά στοιχεία κάρτας. Δεν γίνεται χρέωση. Αποθηκεύονται μόνο το δίκτυο, τα τελευταία 4 ψηφία και η ημερομηνία λήξης· ο αριθμός κάρτας και το CVV δεν αποθηκεύονται.
+            </p>
+            {paymentMethod && (
+              <div className="mt-4 flex items-center justify-between rounded-xl border border-[#eeede9] px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <CreditCard size={17} className="text-[#a47b35]" />
+                  <p className="text-[12px] font-semibold">
+                    {paymentMethod.brand} •••• {paymentMethod.last4}
+                    <span className="ml-2 text-[10px] font-normal text-[#888981]">
+                      Λήξη {paymentMethod.expiry}
+                    </span>
+                  </p>
+                </div>
+                <button
+                  className="text-[10px] font-semibold text-[#9b3c32]"
+                  onClick={() => setPaymentMethod(null)}
+                  type="button"
+                >
+                  Αφαίρεση
+                </button>
+              </div>
+            )}
+            <form className="mt-5 space-y-4" onSubmit={submitPaymentMethod}>
+              <label className="block text-[12px] font-medium text-[#55564f]">
+                Αριθμός κάρτας (δοκιμαστικός)
+                <input
+                  autoComplete="cc-number"
+                  className="mt-1.5 w-full rounded-lg border border-[#e9e8e3] px-3 py-2.5 text-[13px] outline-none focus:border-[#c8a35d]"
+                  inputMode="numeric"
+                  maxLength={23}
+                  onChange={(event) => {
+                    const digits = event.target.value.replace(/\D/g, "").slice(0, 19);
+                    setPaymentNumber(digits.replace(/(.{4})/g, "$1 ").trim());
+                    setPaymentError("");
+                  }}
+                  placeholder="0000 0000 0000 0000"
+                  required
+                  value={paymentNumber}
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-[12px] font-medium text-[#55564f]">
+                  Λήξη (MM/YY)
+                  <input
+                    autoComplete="cc-exp"
+                    className="mt-1.5 w-full rounded-lg border border-[#e9e8e3] px-3 py-2.5 text-[13px] outline-none focus:border-[#c8a35d]"
+                    inputMode="numeric"
+                    maxLength={5}
+                    onChange={(event) => {
+                      const digits = event.target.value.replace(/\D/g, "").slice(0, 4);
+                      setPaymentExpiry(digits.length > 2
+                        ? `${digits.slice(0, 2)}/${digits.slice(2)}`
+                        : digits);
+                      setPaymentError("");
+                    }}
+                    placeholder="MM/YY"
+                    required
+                    value={paymentExpiry}
+                  />
+                </label>
+                <label className="block text-[12px] font-medium text-[#55564f]">
+                  CVV
+                  <input
+                    autoComplete="cc-csc"
+                    className="mt-1.5 w-full rounded-lg border border-[#e9e8e3] px-3 py-2.5 text-[13px] outline-none focus:border-[#c8a35d]"
+                    inputMode="numeric"
+                    maxLength={4}
+                    onChange={(event) => {
+                      setPaymentCvv(event.target.value.replace(/\D/g, "").slice(0, 4));
+                      setPaymentError("");
+                    }}
+                    placeholder="•••"
+                    required
+                    type="password"
+                    value={paymentCvv}
+                  />
+                </label>
+              </div>
+              {paymentError && (
+                <p className="text-[11px] text-red-700" role="alert">{paymentError}</p>
+              )}
+              <button
+                className="w-full rounded-xl bg-[#20211f] px-4 py-2.5 text-[12px] font-semibold text-white transition hover:bg-[#353630]"
+                type="submit"
+              >
+                Αποθήκευση δοκιμαστικής κάρτας
+              </button>
+            </form>
           </section>
         </div>
       )}
@@ -2222,7 +2830,9 @@ function App() {
                   parkly.
                 </p>
                 <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.5px]" id="auth-title">
-                  {pendingRating
+                  {pendingBookingSpot
+                    ? authMode === "signup" ? "Εγγράψου για κράτηση θέσης" : "Συνδέσου για κράτηση θέσης"
+                    : pendingRating
                     ? authMode === "signup" ? "Δημιούργησε λογαριασμό για αξιολόγηση" : "Συνδέσου για αξιολόγηση"
                     : authMode === "signup" ? "Δημιουργία λογαριασμού" : "Σύνδεση"}
                 </h2>
@@ -2235,6 +2845,11 @@ function App() {
                 <X size={17} />
               </button>
             </div>
+            {pendingBookingSpot && (
+              <p className="mt-4 rounded-lg bg-[#fcfaf5] px-3 py-2.5 text-[12px] leading-relaxed text-[#6c5428]">
+                Πρέπει να συνδεθείτε ή να εγγραφείτε για να προβείτε σε κράτηση θέσης.
+              </p>
+            )}
             <div className="mt-5 grid grid-cols-2 rounded-lg bg-[#f4f3f0] p-1">
               <button
                 aria-pressed={authMode === "signin"}
